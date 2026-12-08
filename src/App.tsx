@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CanvasViewport } from './components/CanvasViewport';
+import { ExportModal } from './components/ExportModal';
 import { InspectorPanel, type InspectorTab } from './components/InspectorPanel';
 import { StationSplitModal } from './components/StationSplitModal';
 import { StatusBar } from './components/StatusBar';
@@ -27,12 +28,12 @@ export const App: React.FC = () => {
   const { project, nodes } = store;
 
   const [tool, setTool] = useState<ToolMode>('track-single');
-  const [activeLevelId, setActiveLevelId] = useState<string>('L-1F');
+  const [activeLevelIdRaw, setActiveLevelId] = useState<string>('L-1F');
   const [levelViewMode, setLevelViewMode] = useState<LevelViewMode>('all');
   const [activeLineId, setActiveLineId] = useState<string>('line-main');
   const [trackStyle, setTrackStyle] = useState<TrackStyle>('solid');
   const [trackStructure, setTrackStructure] = useState<TrackStructure>('normal');
-  const [rampToLevelId, setRampToLevelId] = useState<string>('L-2F');
+  const [rampToLevelIdRaw, setRampToLevelId] = useState<string>('L-2F');
 
   // 雙線模式設定
   const [doubleTrackSpacing, setDoubleTrackSpacing] = useState<number>(1);
@@ -58,20 +59,21 @@ export const App: React.FC = () => {
     alt: false,
   });
 
-  // 確保 activeLevelId 與 rampToLevelId 始終指向有效樓層
-  useEffect(() => {
-    if (!project.levels.some((l) => l.id === activeLevelId) && project.levels.length > 0) {
-      const ground = project.levels.find((l) => l.elevation === 0) ?? project.levels[0];
-      setActiveLevelId(ground.id);
-    }
-  }, [project.levels, activeLevelId]);
+  // 確保使用中的樓層與斜坡目標層始終指向有效樓層
+  const activeLevelId = useMemo(() => {
+    if (project.levels.some((l) => l.id === activeLevelIdRaw)) return activeLevelIdRaw;
+    return (project.levels.find((l) => l.elevation === 0) ?? project.levels[0])?.id ?? 'L-1F';
+  }, [project.levels, activeLevelIdRaw]);
 
-  useEffect(() => {
-    if (rampToLevelId === activeLevelId || !project.levels.some((l) => l.id === rampToLevelId)) {
-      const other = project.levels.find((l) => l.id !== activeLevelId);
-      if (other) setRampToLevelId(other.id);
+  const rampToLevelId = useMemo(() => {
+    if (
+      rampToLevelIdRaw !== activeLevelId &&
+      project.levels.some((l) => l.id === rampToLevelIdRaw)
+    ) {
+      return rampToLevelIdRaw;
     }
-  }, [project.levels, activeLevelId, rampToLevelId]);
+    return project.levels.find((l) => l.id !== activeLevelId)?.id ?? activeLevelId;
+  }, [project.levels, activeLevelId, rampToLevelIdRaw]);
 
   // 全域快捷鍵
   useEffect(() => {
@@ -142,6 +144,11 @@ export const App: React.FC = () => {
   }, [store, tool, project.style.showGrid]);
 
   const [splitZoneId, setSplitZoneId] = useState<string | null>(null);
+  const [exportState, setExportState] = useState<{
+    open: boolean;
+    zoneId?: string;
+    levelId?: string;
+  }>({ open: false });
 
   const handleHoverCoordChange = useCallback((pt: GridPoint | null, alt: boolean) => {
     setHoverInfo({ pt, alt });
@@ -166,8 +173,9 @@ export const App: React.FC = () => {
     setSplitZoneId(null);
   }, []);
 
-  const handleOpenExport = useCallback(() => {
-    window.alert('圖片匯出視窗將於階段 4 啟用（目前可先使用「存檔」下載 .json 專案）。');
+  const handleOpenExport = useCallback((zoneId?: string, levelId?: string) => {
+    setSplitZoneId(null);
+    setExportState({ open: true, zoneId, levelId });
   }, []);
 
   const stampBuilder = useCallback(
@@ -193,7 +201,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      <TopBar store={store} presets={PRESET_CATALOG} onOpenExport={handleOpenExport} />
+      <TopBar store={store} presets={PRESET_CATALOG} onOpenExport={() => handleOpenExport()} />
 
       <main className="workspace">
         <ToolPalette
@@ -262,7 +270,7 @@ export const App: React.FC = () => {
           activeLevelId={activeLevelId}
           onSelectLevel={setActiveLevelId}
           onOpenStationSplit={handleOpenStationSplit}
-          onOpenExportForZone={() => handleOpenExport()}
+          onOpenExportForZone={(zId) => handleOpenExport(zId)}
         />
       </main>
 
@@ -283,8 +291,18 @@ export const App: React.FC = () => {
           nodes={nodes}
           onClose={() => setSplitZoneId(null)}
           onFocusFloor={handleFocusFloorFromSplit}
-          onExportFloor={() => handleOpenExport()}
-          onExportAllFloors={() => handleOpenExport()}
+          onExportFloor={(zId, lvId) => handleOpenExport(zId, lvId)}
+          onExportAllFloors={(zId) => handleOpenExport(zId)}
+        />
+      )}
+
+      {exportState.open && (
+        <ExportModal
+          project={project}
+          nodes={nodes}
+          initialZoneId={exportState.zoneId}
+          initialLevelId={exportState.levelId}
+          onClose={() => setExportState({ open: false })}
         />
       )}
     </div>

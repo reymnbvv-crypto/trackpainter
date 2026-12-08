@@ -42,10 +42,10 @@ const FloorCardCanvas: React.FC<FloorCardCanvasProps> = ({ zone, level, project,
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // 計算車站區域世界範圍並加上適度留白，自動等比縮放居中
+    // 計算車站區域世界範圍並加上充足留白，確保斜向進站箭頭與跨層標籤完整顯示
     const p1 = gridToWorld({ x: zone.x1, y: zone.y1 }, DEFAULT_CELL_PX);
     const p2 = gridToWorld({ x: zone.x2, y: zone.y2 }, DEFAULT_CELL_PX);
-    const padWorld = DEFAULT_CELL_PX * 1.4;
+    const padWorld = DEFAULT_CELL_PX * 2.1;
     const minX = Math.min(p1.wx, p2.wx) - padWorld;
     const maxX = Math.max(p1.wx, p2.wx) + padWorld;
     const minY = Math.min(p1.wy, p2.wy) - padWorld;

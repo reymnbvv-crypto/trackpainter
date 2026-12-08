@@ -87,14 +87,41 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   const [hoverGrid, setHoverGrid] = useState<GridPoint | null>(null);
   const [hoveredNodeKey, setHoveredNodeKey] = useState<string | null>(null);
 
-  // 互動拖曳暫存狀態
-  const [dragStartGrid, setDragStartGrid] = useState<GridPoint | null>(null);
-  const [polyPoints, setPolyPoints] = useState<GridPoint[]>([]);
+  // 互動拖曳暫存狀態（綁定建立時的工具，切換工具自動失效）
+  const [dragDraft, setDragDraft] = useState<{ tool: ToolMode; start: GridPoint } | null>(null);
+  const [polyDraft, setPolyDraft] = useState<{ tool: ToolMode; pts: GridPoint[] }>({
+    tool: 'platform-poly',
+    pts: [],
+  });
   const [draggingVertex, setDraggingVertex] = useState<{
     platformId: string;
     vertexIndex: number;
   } | null>(null);
   const [draggingFacilityId, setDraggingFacilityId] = useState<string | null>(null);
+
+  const dragStartGrid = dragDraft && dragDraft.tool === tool ? dragDraft.start : null;
+  const polyPoints = useMemo(
+    () => (polyDraft.tool === tool ? polyDraft.pts : []),
+    [polyDraft, tool],
+  );
+
+  const setDragStartGrid = useCallback(
+    (pt: GridPoint | null) => {
+      setDragDraft(pt ? { tool, start: pt } : null);
+    },
+    [tool],
+  );
+
+  const setPolyPoints = useCallback(
+    (updater: GridPoint[] | ((prev: GridPoint[]) => GridPoint[])) => {
+      setPolyDraft((prev) => {
+        const currentPts = prev.tool === tool ? prev.pts : [];
+        const nextPts = typeof updater === 'function' ? updater(currentPts) : updater;
+        return { tool, pts: nextPts };
+      });
+    },
+    [tool],
+  );
 
   const panRef = useRef<{
     active: boolean;
@@ -103,14 +130,6 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     origOffsetX: number;
     origOffsetY: number;
   }>({ active: false, startX: 0, startY: 0, origOffsetX: 0, origOffsetY: 0 });
-
-  // 切換工具時重置未完成的拖曳與多邊形點集
-  useEffect(() => {
-    setDragStartGrid(null);
-    setPolyPoints([]);
-    setDraggingVertex(null);
-    setDraggingFacilityId(null);
-  }, [tool]);
 
   // 監聽 Alt（0.5 格模式）、Space（畫布平移）與 Enter/Escape（多邊形月台完成／取消）
   useEffect(() => {
@@ -163,7 +182,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [tool, polyPoints, activeLevelId, store]);
+  }, [tool, polyPoints, activeLevelId, store, setDragStartGrid, setPolyPoints]);
 
   // 偵測容器尺寸變化（支援高 DPI 清晰渲染）
   useEffect(() => {
@@ -742,8 +761,54 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     });
   };
 
+  const fitContentToView = useCallback(
+    (targetW: number, targetH: number) => {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+
+      const addPt = (pt: GridPoint) => {
+        const w = gridToWorld(pt, DEFAULT_CELL_PX);
+        if (w.wx < minX) minX = w.wx;
+        if (w.wy < minY) minY = w.wy;
+        if (w.wx > maxX) maxX = w.wx;
+        if (w.wy > maxY) maxY = w.wy;
+      };
+
+      for (const s of store.project.segments) {
+        addPt(s.p1);
+        addPt(s.p2);
+      }
+      for (const p of store.project.platforms) {
+        for (const pt of p.points) addPt(pt);
+      }
+      if (!Number.isFinite(minX)) {
+        onViewportChange({ offsetX: 80, offsetY: 60, zoom: 1 });
+        return;
+      }
+
+      const pad = DEFAULT_CELL_PX * 2.2;
+      const worldW = Math.max(DEFAULT_CELL_PX * 8, maxX - minX + pad * 2);
+      const worldH = Math.max(DEFAULT_CELL_PX * 6, maxY - minY + pad * 2);
+      const zoom = Math.max(0.45, Math.min(1.05, Math.min(targetW / worldW, (targetH - 72) / worldH)));
+      const offsetX = (targetW - worldW * zoom) / 2 - (minX - pad) * zoom;
+      const offsetY = (targetH - worldH * zoom) / 2 - (minY - pad) * zoom + 14;
+      onViewportChange({ offsetX, offsetY, zoom });
+    },
+    [store.project.segments, store.project.platforms, onViewportChange],
+  );
+
+  const initialFittedRef = useRef(false);
+  useEffect(() => {
+    if (!initialFittedRef.current && size.width > 200 && size.height > 200) {
+      initialFittedRef.current = true;
+      fitContentToView(size.width, size.height);
+    }
+  }, [size.width, size.height, fitContentToView]);
+
   const resetView = () => {
-    onViewportChange({ offsetX: 80, offsetY: 60, zoom: 1 });
+    fitContentToView(size.width, size.height);
   };
 
   const cursorStyle = spacePressed

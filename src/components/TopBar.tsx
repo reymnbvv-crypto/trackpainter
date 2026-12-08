@@ -152,7 +152,7 @@ export const TopBar: React.FC<TopBarProps> = ({ store, presets, onOpenExport }) 
         <select
           id="topbar-theme-select"
           className="input-select"
-          style={{ width: 132, height: 30 }}
+          style={{ width: 168, height: 30 }}
           value={project.style.themeId}
           onChange={(e) =>
             store.updateStyle({

@@ -153,6 +153,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, opts: RenderOptions)
     }
 
     // 3C. 該層軌道線段與橋／隧道結構
+    const isSingleFloorView = Boolean(onlyLevelId || levelViewMode === 'solo');
     const levelSegments = project.segments.filter((s) => s.levelId === level.id);
     for (const seg of levelSegments) {
       const isSelected = !isExport && selection.type === 'segment' && selection.id === seg.id;
@@ -168,6 +169,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, opts: RenderOptions)
         project.style.showSwitchGaps,
         project.style.cornerMode,
         isSelected,
+        isSingleFloorView,
       );
     }
 
@@ -352,13 +354,17 @@ function drawPlatform(
   if (pl.points.length < 3) return;
   const pts = pl.points.map((p) => gridToWorld(p, cellPx));
 
+  const tracePoly = () => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].wx, pts[0].wy);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i].wx, pts[i].wy);
+    }
+    ctx.closePath();
+  };
+
   ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(pts[0].wx, pts[0].wy);
-  for (let i = 1; i < pts.length; i++) {
-    ctx.lineTo(pts[i].wx, pts[i].wy);
-  }
-  ctx.closePath();
+  tracePoly();
 
   // 填色
   ctx.fillStyle = pl.color || theme.platformFill;
@@ -367,12 +373,13 @@ function drawPlatform(
   // 若有雨棚標示，於月台內部繪製細緻斜紋
   if (pl.showCanopy) {
     ctx.save();
+    tracePoly();
     ctx.clip();
     const minX = Math.min(...pts.map((p) => p.wx));
     const maxX = Math.max(...pts.map((p) => p.wx));
     const minY = Math.min(...pts.map((p) => p.wy));
     const maxY = Math.max(...pts.map((p) => p.wy));
-    ctx.strokeStyle = theme.isDark ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.07)';
+    ctx.strokeStyle = theme.isDark ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.08)';
     ctx.lineWidth = 1;
     const step = 10;
     ctx.beginPath();
@@ -384,10 +391,12 @@ function drawPlatform(
     ctx.restore();
   }
 
-  // 安全黃線（沿多邊形內側細線）
+  // 安全黃線（沿多邊形內側細線，重新追蹤多邊形路徑避免被斜紋路徑污染）
   if (pl.showSafetyLine) {
     ctx.save();
+    tracePoly();
     ctx.clip();
+    tracePoly();
     ctx.strokeStyle = theme.platformSafetyLine;
     ctx.lineWidth = 4.5;
     ctx.setLineDash([7, 4]);
@@ -396,7 +405,8 @@ function drawPlatform(
     ctx.restore();
   }
 
-  // 外框線
+  // 外框線（獨立重新追蹤多邊形路徑）
+  tracePoly();
   ctx.strokeStyle = isSelected ? theme.selectionAccent : theme.platformStroke;
   ctx.lineWidth = isSelected ? 2.6 : 1.6;
   ctx.lineJoin = 'round';
@@ -506,6 +516,7 @@ function drawTrackSegment(
   showSwitchGaps: boolean,
   cornerMode: 'rounded' | 'sharp',
   isSelected: boolean,
+  isSingleFloorView: boolean,
 ): void {
   const dir12 = dirBetween(seg.p1, seg.p2);
   if (dir12 === null) return;
@@ -603,9 +614,22 @@ function drawTrackSegment(
     ctx.stroke();
   }
 
-  // 斜坡引道（Ramp）：繪製方向坡度箭頭記號與目標樓層小徽章
+  // 斜坡引道（Ramp）：繪製方向坡度箭頭記號；單層視圖已有終點跨層牌，故不重複顯示中段徽章
   if (seg.structure === 'ramp') {
-    drawRampChevrons(ctx, sx, sy, ex, ey, ux, uy, strokeWidth, theme, seg, levelMap);
+    drawRampChevrons(
+      ctx,
+      sx,
+      sy,
+      ex,
+      ey,
+      ux,
+      uy,
+      strokeWidth,
+      theme,
+      seg,
+      levelMap,
+      !isSingleFloorView,
+    );
   }
 
   // 軌道端點飾件（止衝擋 / 延伸方向箭頭）
@@ -616,17 +640,24 @@ function drawTrackSegment(
     drawEndCap(ctx, w2.wx, w2.wy, ux, uy, seg.endCap2, strokeColor, strokeWidth, theme, seg.arrowLabel2);
   }
 
-  // 軌道文字標籤（例如：上行本線、待避線）
+  // 軌道文字標籤（例如：上行本線、待避線；加底色光暈確保任何底圖皆清晰可讀，斜坡時與徽章分置兩側）
   if (seg.label) {
     const mx = (w1.wx + w2.wx) / 2;
     const my = (w1.wy + w2.wy) / 2;
     const nx = -uy;
     const ny = ux;
+    const side = seg.structure === 'ramp' ? -1 : 1;
+    const tx = mx + nx * 14 * side;
+    const ty = my + ny * 14 * side;
     ctx.font = '600 11px "Noto Sans TC", system-ui, sans-serif';
-    ctx.fillStyle = theme.textColor;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(seg.label, mx + nx * 13, my + ny * 13);
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = theme.canvasBg;
+    ctx.strokeText(seg.label, tx, ty);
+    ctx.fillStyle = theme.textColor;
+    ctx.fillText(seg.label, tx, ty);
   }
 
   ctx.restore();
@@ -707,6 +738,7 @@ function drawRampChevrons(
   theme: ThemePalette,
   seg: TrackSegment,
   levelMap: Map<string, ElevationLevel>,
+  showMidPill: boolean,
 ): void {
   const len = Math.hypot(ex - sx, ey - sy);
   const nx = -uy;
@@ -730,8 +762,8 @@ function drawRampChevrons(
     ctx.stroke();
   }
 
-  // 若有設定目標樓層，於中點旁顯示小型坡度目標標籤
-  if (seg.rampToLevelId) {
+  // 若有設定目標樓層且非單層隔離模式，於中點旁顯示小型坡度目標標籤
+  if (showMidPill && seg.rampToLevelId) {
     const fromLv = levelMap.get(seg.levelId);
     const toLv = levelMap.get(seg.rampToLevelId);
     if (fromLv && toLv && fromLv.id !== toLv.id) {
@@ -1079,63 +1111,62 @@ function drawFacility(
     case 'escalator': {
       ctx.save();
       ctx.rotate(dirAngleRad(fac.rotation));
-      const w = 22;
-      const h = 14;
+      const w = 20;
+      const h = 12;
       ctx.fillStyle = theme.canvasBg;
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.6;
-      roundRectPath(ctx, -w / 2, -h / 2, w, h, 2);
+      ctx.lineWidth = 1.5;
+      roundRectPath(ctx, -w / 2, -h / 2 - 3, w, h, 2);
       ctx.fill();
       ctx.stroke();
 
       // 階梯條紋
       for (let x = -w / 2 + 4; x < w / 2 - 2; x += 4) {
         ctx.beginPath();
-        ctx.moveTo(x, -h / 2 + 2);
-        ctx.lineTo(x, h / 2 - 2);
+        ctx.moveTo(x, -h / 2 - 1);
+        ctx.lineTo(x, h / 2 - 5);
         ctx.stroke();
       }
       if (fac.kind === 'escalator') {
-        // 電扶梯斜向箭頭
         ctx.strokeStyle = theme.selectionAccent;
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.moveTo(-6, 3);
-        ctx.lineTo(6, -3);
+        ctx.moveTo(-5, 0);
+        ctx.lineTo(5, -6);
         ctx.stroke();
       }
       ctx.restore();
       const targetLv = fac.toLevelId ? levelMap.get(fac.toLevelId) : undefined;
       const caption = fac.text || (targetLv ? `↕${targetLv.shortName}` : fac.kind === 'stairs' ? '樓梯' : '電扶梯');
-      ctx.font = '600 10px "Noto Sans TC", system-ui, sans-serif';
+      ctx.font = '700 9.5px "Noto Sans TC", system-ui, sans-serif';
       ctx.fillStyle = theme.textColor;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillText(caption, 0, 10);
+      ctx.fillText(caption, 0, 5.5);
       break;
     }
 
     case 'elevator': {
-      const s = 18;
+      const s = 15;
       ctx.fillStyle = theme.canvasBg;
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.7;
-      roundRectPath(ctx, -s / 2, -s / 2, s, s, 3);
+      ctx.lineWidth = 1.6;
+      roundRectPath(ctx, -s / 2, -s / 2 - 3.5, s, s, 3);
       ctx.fill();
       ctx.stroke();
-      ctx.font = '700 10px "JetBrains Mono", sans-serif';
+      ctx.font = '700 9px "JetBrains Mono", sans-serif';
       ctx.fillStyle = color;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('EV', 0, 0.5);
+      ctx.fillText('EV', 0, -3);
 
       const targetLv = fac.toLevelId ? levelMap.get(fac.toLevelId) : undefined;
       const caption = fac.text || (targetLv ? `↕${targetLv.shortName}` : '');
       if (caption) {
-        ctx.font = '600 10px "Noto Sans TC", system-ui, sans-serif';
+        ctx.font = '700 9.5px "Noto Sans TC", system-ui, sans-serif';
         ctx.fillStyle = theme.textColor;
         ctx.textBaseline = 'top';
-        ctx.fillText(caption, 0, 12);
+        ctx.fillText(caption, 0, 5.5);
       }
       break;
     }

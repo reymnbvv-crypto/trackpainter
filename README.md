@@ -1,32 +1,46 @@
-# React + TypeScript + Vite
+# TrackPainter — 格線化鐵道配線圖與車站月台繪製工具
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+TrackPainter 是一款專為鐵道配線圖（Schematic Track Diagram）設計的網頁製圖工具，採用 **Vite + TypeScript + React + Canvas 2D + 原生 SVG 匯出** 打造，支援直接部署至 GitHub Pages。
 
-Currently, two official plugins are available:
+## 核心功能
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- **1:1 正方形 8 方向格線 ＋ `Alt` 0.5 格精細吸附**：
+  - 底層採用 1/4 格整數座標，徹底消除斜線交點浮點數誤差。
+  - 雙線繪製模式內建**斜向 1.5 格軸向等距補償**（直向 1 格轉 45° 斜線時維持 1.06 視覺等寬且對齊 0.5 格，無間距縮放違和感）。
+- **智慧道岔拓撲判定與調適**：
+  - 同樓層軌道自動切分交會點：45° 分岔自動生成單開／Y 型／三開道岔，90° 垂直交叉判定為無道岔平面交叉。
+  - 直向 × 45° 斜線四叉交會預設為「無道岔（菱形交叉）」，可於屬性面板一鍵調適為**單式交分（側 A／側 B）**或**複式交分道岔**；任意道岔亦可手動覆寫為「無道岔」。
+  - 內建 9 種預製道岔與渡線組合印章（單開、對稱 Y、三開、單渡線、剪式渡線、單／複式交分、雙線複式交分梯線、袋狀折返線），支援 8 方向旋轉（`R`）與鏡像翻轉（`F`）。
+- **缺口開通法道岔進路切換**：
+  - 切換至「道岔進路切換（`S`）」模式，直接點擊道岔（含複式交分 4 種進路）即時切換開通方向；亦可透過頂部開關切換為「靜態全連通」配線圖。
+- **區域框選月台與站務標註**：
+  - 支援**矩形框繪**與**多邊形頂點圍框**月台（輕鬆繪製 45° 斜向月台與港灣月台），選取後可直接拖曳頂點微調，附安全黃線、雨棚斜紋與番線編號。
+  - 支援樓梯／電扶梯／電梯（連通樓層標示）、號誌機、停車位置目標、平交道、站房與自由文字標註。
+- **多樓層高程、立體交會橋梁標誌與車站分層輸出**：
+  - 跨樓層軌道相交自動繪製下層斷開留白與上層**高架橋翼牆立交標誌**（及下穿隧道洞口標誌），並支援洋蔥皮淡化對齊與斜坡跨層引道。
+  - 可劃定**車站區域（Station Zone）**，一鍵開啟**車站分層展開檢視**，並支援**全圖**或**單車站・單層裁切（含一鍵批次各層下載）**的原生 SVG 向量圖與高解析 PNG 匯出。
+- **多風格配色與檔案存取**：
+  - 內建 4 套現代配線風格（經典配線圖、行控中心 CTC、極簡黑白印刷、工程藍圖）與自訂配色／路線色盤；支援 `.json` 專案存取與自動暫存。
 
-## React Compiler
+## 常用快捷鍵
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+| 按鍵 | 功能 |
+| --- | --- |
+| `V` / `S` / `E` | 選取調適 / 道岔進路切換 / 橡皮擦 |
+| `1` ~ `7` | 單線 / 雙線 / 道岔印章 / 矩形月台 / 多邊形月台 / 車站區域 / 站務標註 |
+| 按住 `Alt` | 切換 **0.5 格**精細吸附 |
+| `Q` | 切換單／雙線折彎順序（先直後斜 / 先斜後直） |
+| `R` / `F` | 旋轉印章與設施（45°） / 鏡像翻轉印章與雙線左右側 |
+| `G` | 顯示／隱藏格線 |
+| `Space` + 拖曳 / 滾輪 | 平移畫布 / 縮放 |
+| `Ctrl+Z` / `Ctrl+Y` | 復原 / 重做 |
 
-## Expanding the Oxlint configuration
+## 本機開發與部署
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+npm run dev      # 本機開發伺服器
+npm run build    # TypeScript 型別檢查與正式建置（輸出至 dist/）
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+推送至 `main` 分支後，`.github/workflows/deploy.yml` 會自動建置並部署至 GitHub Pages（請於儲存庫 Settings → Pages 將 Source 設為 **GitHub Actions**）。
