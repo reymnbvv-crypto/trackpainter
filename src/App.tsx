@@ -5,6 +5,7 @@ import { StatusBar } from './components/StatusBar';
 import { ToolPalette } from './components/ToolPalette';
 import { TopBar, type PresetEntry } from './components/TopBar';
 import type { LevelViewMode, ViewportTransform } from './engine/renderer';
+import { STAMP_CATALOG, buildStampAtOrigin } from './engine/stamps';
 import { createStarterProject, useEditorStore } from './store/useEditorStore';
 import type {
   Dir8,
@@ -157,6 +158,12 @@ export const App: React.FC = () => {
     window.alert('圖片匯出視窗將於階段 4 啟用（目前可先使用「存檔」下載 .json 專案）。');
   }, []);
 
+  const stampBuilder = useCallback(
+    (origin: GridPoint, levelId: string) =>
+      buildStampAtOrigin(activeStampId, origin, levelId, stampRotation, stampFlipped),
+    [activeStampId, stampRotation, stampFlipped],
+  );
+
   const activeLevel = useMemo(
     () => project.levels.find((l) => l.id === activeLevelId),
     [project.levels, activeLevelId],
@@ -195,7 +202,7 @@ export const App: React.FC = () => {
           }
           diagFirst={diagFirst}
           onToggleDiagFirst={() => setDiagFirst((v) => !v)}
-          stampCatalog={[]}
+          stampCatalog={STAMP_CATALOG}
           activeStampId={activeStampId}
           onSelectStampId={setActiveStampId}
           stampRotation={stampRotation}
@@ -224,6 +231,7 @@ export const App: React.FC = () => {
           diagFirst={diagFirst}
           facilityKind={facilityKind}
           facilityRotation={facilityRotation}
+          stampBuilder={stampBuilder}
           viewport={viewport}
           onViewportChange={setViewport}
           onHoverCoordChange={handleHoverCoordChange}
