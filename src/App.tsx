@@ -1,31 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CanvasViewport } from './components/CanvasViewport';
 import { InspectorPanel, type InspectorTab } from './components/InspectorPanel';
+import { StationSplitModal } from './components/StationSplitModal';
 import { StatusBar } from './components/StatusBar';
 import { ToolPalette } from './components/ToolPalette';
-import { TopBar, type PresetEntry } from './components/TopBar';
+import { TopBar } from './components/TopBar';
+import { PRESET_CATALOG } from './data/presets';
+import { gridToWorld } from './engine/geometry';
 import type { LevelViewMode, ViewportTransform } from './engine/renderer';
 import { STAMP_CATALOG, buildStampAtOrigin } from './engine/stamps';
-import { createStarterProject, useEditorStore } from './store/useEditorStore';
-import type {
-  Dir8,
-  DoubleTrackSide,
-  FacilityKind,
-  GridPoint,
-  StationZone,
-  ToolMode,
-  TrackStructure,
-  TrackStyle,
+import { useEditorStore } from './store/useEditorStore';
+import {
+  DEFAULT_CELL_PX,
+  type Dir8,
+  type DoubleTrackSide,
+  type FacilityKind,
+  type GridPoint,
+  type StationZone,
+  type ToolMode,
+  type TrackStructure,
+  type TrackStyle,
 } from './types/track';
-
-const STAGE1_PRESETS: PresetEntry[] = [
-  {
-    id: 'starter-central',
-    name: '中央車站示範（含複式交分與 2F 高架）',
-    description: '1F 雙待避線＋中央島式月台＋複式交分咽喉＋2F 高架立體交會',
-    build: createStarterProject,
-  },
-];
 
 export const App: React.FC = () => {
   const store = useEditorStore();
@@ -146,12 +141,29 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [store, tool, project.style.showGrid]);
 
+  const [splitZoneId, setSplitZoneId] = useState<string | null>(null);
+
   const handleHoverCoordChange = useCallback((pt: GridPoint | null, alt: boolean) => {
     setHoverInfo({ pt, alt });
   }, []);
 
-  const handleOpenStationSplit = useCallback((_zone: StationZone) => {
-    setInspectorTab('zones');
+  const handleOpenStationSplit = useCallback((zone: StationZone) => {
+    setSplitZoneId(zone.id);
+  }, []);
+
+  const handleFocusFloorFromSplit = useCallback((levelId: string, zone: StationZone) => {
+    setActiveLevelId(levelId);
+    setLevelViewMode('solo');
+    const center = gridToWorld(
+      { x: (zone.x1 + zone.x2) / 2, y: (zone.y1 + zone.y2) / 2 },
+      DEFAULT_CELL_PX,
+    );
+    setViewport((vp) => ({
+      ...vp,
+      offsetX: 460 - center.wx * vp.zoom,
+      offsetY: 320 - center.wy * vp.zoom,
+    }));
+    setSplitZoneId(null);
   }, []);
 
   const handleOpenExport = useCallback(() => {
@@ -169,6 +181,11 @@ export const App: React.FC = () => {
     [project.levels, activeLevelId],
   );
 
+  const splitZone = useMemo(
+    () => (splitZoneId ? project.stationZones.find((z) => z.id === splitZoneId) ?? null : null),
+    [project.stationZones, splitZoneId],
+  );
+
   const switchableCount = useMemo(
     () => [...nodes.values()].filter((n) => n.isSwitchable).length,
     [nodes],
@@ -176,7 +193,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      <TopBar store={store} presets={STAGE1_PRESETS} onOpenExport={handleOpenExport} />
+      <TopBar store={store} presets={PRESET_CATALOG} onOpenExport={handleOpenExport} />
 
       <main className="workspace">
         <ToolPalette
@@ -258,6 +275,18 @@ export const App: React.FC = () => {
         switchableCount={switchableCount}
         platformCount={project.platforms.length}
       />
+
+      {splitZone && (
+        <StationSplitModal
+          zone={splitZone}
+          project={project}
+          nodes={nodes}
+          onClose={() => setSplitZoneId(null)}
+          onFocusFloor={handleFocusFloorFromSplit}
+          onExportFloor={() => handleOpenExport()}
+          onExportAllFloors={() => handleOpenExport()}
+        />
+      )}
     </div>
   );
 };
