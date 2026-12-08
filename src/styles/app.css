@@ -15,26 +15,33 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 0 12px;
+  gap: 8px;
+  padding: 0 10px;
   background: var(--ui-surface);
   border-bottom: 1px solid var(--ui-border);
   box-shadow: var(--shadow-sm);
   z-index: 20;
   flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.topbar::-webkit-scrollbar {
+  display: none;
 }
 
 .topbar-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .brand-block {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-right: 10px;
+  gap: 7px;
+  padding-right: 8px;
   border-right: 1px solid var(--ui-border);
 }
 
@@ -60,8 +67,8 @@
 }
 
 .project-title-input {
-  width: 168px;
-  padding: 4px 8px;
+  width: 132px;
+  padding: 4px 6px;
   border: 1px solid transparent;
   border-radius: var(--radius-xs);
   background: transparent;
@@ -84,22 +91,22 @@
   width: 1px;
   height: 20px;
   background: var(--ui-border);
-  margin: 0 4px;
+  margin: 0 2px;
 }
 
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   height: 30px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--ui-border);
   background: var(--ui-surface);
   color: var(--ui-text);
   font-weight: 500;
-  font-size: 12.5px;
+  font-size: 12px;
   white-space: nowrap;
   transition: background 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
 }

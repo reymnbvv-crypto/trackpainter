@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  CircleDot,
   Download,
   FolderOpen,
   GitBranch,
@@ -118,7 +119,19 @@ export const TopBar: React.FC<TopBarProps> = ({ store, presets, onOpenExport }) 
           title="開啟時以缺口開通法顯示道岔進路；關閉時輸出完整靜態配線圖"
         >
           <GitBranch size={14} />
-          <span>{project.style.showSwitchGaps ? '道岔缺口：開' : '靜態全連通'}</span>
+          <span>{project.style.showSwitchGaps ? '缺口開通' : '靜態連通'}</span>
+        </button>
+
+        {/* 道岔藍點標誌開關（預設關閉） */}
+        <button
+          id="btn-toggle-node-handles"
+          type="button"
+          className={`btn ${project.style.showNodeHandles ? 'btn-active' : ''}`}
+          onClick={() => store.updateStyle({ showNodeHandles: !project.style.showNodeHandles })}
+          title="顯示／隱藏道岔與交分節點上的藍色提示標點 (H)"
+        >
+          <CircleDot size={14} />
+          <span>道岔標點</span>
         </button>
 
         {/* 圓角／俐落折線切換 */}
@@ -133,7 +146,7 @@ export const TopBar: React.FC<TopBarProps> = ({ store, presets, onOpenExport }) 
           }
           title="切換 45° 轉折為平滑圓弧或俐落折線"
         >
-          <span>{project.style.cornerMode === 'rounded' ? '轉角：圓弧' : '轉角：折線'}</span>
+          <span>{project.style.cornerMode === 'rounded' ? '圓弧' : '折線'}</span>
         </button>
 
         <button
@@ -152,7 +165,7 @@ export const TopBar: React.FC<TopBarProps> = ({ store, presets, onOpenExport }) 
         <select
           id="topbar-theme-select"
           className="input-select"
-          style={{ width: 168, height: 30 }}
+          style={{ width: 132, height: 30 }}
           value={project.style.themeId}
           onChange={(e) =>
             store.updateStyle({
@@ -167,7 +180,7 @@ export const TopBar: React.FC<TopBarProps> = ({ store, presets, onOpenExport }) 
         >
           {THEME_PRESETS.map((t) => (
             <option key={t.id} value={t.id}>
-              風格：{t.name}
+              {t.name}
             </option>
           ))}
         </select>

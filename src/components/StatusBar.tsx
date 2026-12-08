@@ -40,7 +40,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           軌道 {segmentCount} 段 · 道岔 {switchableCount} 處 · 月台 {platformCount} 座
         </span>
         <span className="status-mono">縮放 {Math.round(zoom * 100)}%</span>
-        <span>中鍵 / 空白鍵拖曳平移</span>
+        <span>右鍵／中鍵／空白鍵拖曳平移（拉線時右鍵取消）</span>
       </div>
     </footer>
   );

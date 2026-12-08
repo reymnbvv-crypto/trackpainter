@@ -127,7 +127,7 @@ export const DEFAULT_STYLE_CONFIG: StyleConfig = {
   showSwitchGaps: true,
   showGrid: true,
   showStationZones: true,
-  showNodeHandles: true,
+  showNodeHandles: false,
   onionSkinOpacity: 0.28,
 };
 

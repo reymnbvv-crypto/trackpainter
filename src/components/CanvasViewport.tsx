@@ -18,6 +18,7 @@ import {
   gridToWorld,
   isPointInPolygon,
   pointsEqual,
+  simplifyOctilinearPolyline,
   worldToGridSnap,
 } from '../engine/geometry';
 import {
@@ -87,8 +88,15 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   const [hoverGrid, setHoverGrid] = useState<GridPoint | null>(null);
   const [hoveredNodeKey, setHoveredNodeKey] = useState<string | null>(null);
 
-  // 互動拖曳暫存狀態（綁定建立時的工具，切換工具自動失效）
-  const [dragDraft, setDragDraft] = useState<{ tool: ToolMode; start: GridPoint } | null>(null);
+  // 互動繪製草稿狀態（綁定建立時的工具，切換工具自動失效）
+  const [trackDraft, setTrackDraft] = useState<{
+    tool: ToolMode;
+    steps: GridPoint[][];
+  }>({ tool: 'track-single', steps: [] });
+  const [rectDraft, setRectDraft] = useState<{
+    tool: ToolMode;
+    start: GridPoint;
+  } | null>(null);
   const [polyDraft, setPolyDraft] = useState<{ tool: ToolMode; pts: GridPoint[] }>({
     tool: 'platform-poly',
     pts: [],
@@ -99,15 +107,32 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   } | null>(null);
   const [draggingFacilityId, setDraggingFacilityId] = useState<string | null>(null);
 
-  const dragStartGrid = dragDraft && dragDraft.tool === tool ? dragDraft.start : null;
+  const trackSteps = useMemo(
+    () => (trackDraft.tool === tool ? trackDraft.steps : []),
+    [trackDraft, tool],
+  );
+  const rectStart = rectDraft && rectDraft.tool === tool ? rectDraft.start : null;
   const polyPoints = useMemo(
     () => (polyDraft.tool === tool ? polyDraft.pts : []),
     [polyDraft, tool],
   );
 
-  const setDragStartGrid = useCallback(
+  const hasActiveDraft = trackSteps.length > 0 || rectStart !== null || polyPoints.length > 0;
+
+  const setTrackSteps = useCallback(
+    (updater: GridPoint[][] | ((prev: GridPoint[][]) => GridPoint[][])) => {
+      setTrackDraft((prev) => {
+        const current = prev.tool === tool ? prev.steps : [];
+        const next = typeof updater === 'function' ? updater(current) : updater;
+        return { tool, steps: next };
+      });
+    },
+    [tool],
+  );
+
+  const setRectStart = useCallback(
     (pt: GridPoint | null) => {
-      setDragDraft(pt ? { tool, start: pt } : null);
+      setRectDraft(pt ? { tool, start: pt } : null);
     },
     [tool],
   );
@@ -123,6 +148,44 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     [tool],
   );
 
+  const clearActiveDraft = useCallback(() => {
+    setTrackSteps([]);
+    setRectStart(null);
+    setPolyPoints([]);
+  }, [setTrackSteps, setRectStart, setPolyPoints]);
+
+  /** 將已建立基準點的多段折線正式寫入軌道網路 */
+  const commitTrackSteps = useCallback(
+    (steps: GridPoint[][], activeTool: ToolMode) => {
+      const committed = simplifyOctilinearPolyline(steps.flat());
+      if (committed.length < 2) return;
+      const trackOpts = {
+        levelId: activeLevelId,
+        lineId: activeLineId,
+        style: trackStyle,
+        structure: trackStructure,
+        rampToLevelId,
+      };
+      if (activeTool === 'track-double') {
+        const pair = buildDoubleTrackPair(committed, doubleTrackSpacing, doubleTrackSide);
+        const paths = pair.secondary.length >= 2 ? [pair.primary, pair.secondary] : [pair.primary];
+        store.addTrackPolylines(paths, trackOpts);
+      } else {
+        store.addTrackPolylines([committed], trackOpts);
+      }
+    },
+    [
+      activeLevelId,
+      activeLineId,
+      trackStyle,
+      trackStructure,
+      rampToLevelId,
+      doubleTrackSpacing,
+      doubleTrackSide,
+      store,
+    ],
+  );
+
   const panRef = useRef<{
     active: boolean;
     startX: number;
@@ -131,17 +194,51 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     origOffsetY: number;
   }>({ active: false, startX: 0, startY: 0, origOffsetX: 0, origOffsetY: 0 });
 
-  // 監聽 Alt（0.5 格模式）、Space（畫布平移）與 Enter/Escape（多邊形月台完成／取消）
+  // 追蹤游標相對於畫布的位置，供拉線／框選靠近邊界時自動平滑移動視角使用
+  const pointerTrackRef = useRef<{
+    inside: boolean;
+    sx: number;
+    sy: number;
+    altKey: boolean;
+  }>({ inside: false, sx: 0, sy: 0, altKey: false });
+  const viewportRef = useRef(viewport);
+  const sizeRef = useRef(size);
+
+  useEffect(() => {
+    viewportRef.current = viewport;
+  }, [viewport]);
+
+  useEffect(() => {
+    sizeRef.current = size;
+  }, [size]);
+
+  // 監聽 Alt（0.5 格）、Space（平移）、Enter（確認）、Backspace（退回上個基準點）、Escape（取消）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Alt') {
         setAltPressed(true);
+        pointerTrackRef.current.altKey = true;
       }
       if (e.code === 'Space' && !isInputFocused(e.target)) {
         e.preventDefault();
         setSpacePressed(true);
       }
-      if (tool === 'platform-poly') {
+      if (e.key === 'Escape') {
+        clearActiveDraft();
+        return;
+      }
+      if (isInputFocused(e.target)) return;
+
+      if (tool === 'track-single' || tool === 'track-double') {
+        if (e.key === 'Enter' && trackSteps.length >= 2) {
+          e.preventDefault();
+          commitTrackSteps(trackSteps, tool);
+          setTrackSteps([]);
+        } else if (e.key === 'Backspace' && trackSteps.length > 0) {
+          e.preventDefault();
+          setTrackSteps((prev) => prev.slice(0, -1));
+        }
+      } else if (tool === 'platform-poly') {
         if (e.key === 'Enter' && polyPoints.length >= 3) {
           e.preventDefault();
           store.addPlatform({
@@ -152,25 +249,27 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
             showCanopy: false,
           });
           setPolyPoints([]);
-        } else if (e.key === 'Backspace' && polyPoints.length > 0 && !isInputFocused(e.target)) {
+          onInspectNode?.();
+        } else if (e.key === 'Backspace' && polyPoints.length > 0) {
           e.preventDefault();
           setPolyPoints((prev) => prev.slice(0, -1));
-        } else if (e.key === 'Escape') {
-          setPolyPoints([]);
         }
-      } else if (e.key === 'Escape') {
-        setDragStartGrid(null);
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'Alt') setAltPressed(false);
+      if (e.key === 'Alt') {
+        setAltPressed(false);
+        pointerTrackRef.current.altKey = false;
+      }
       if (e.code === 'Space') setSpacePressed(false);
     };
 
     const onBlur = () => {
       setAltPressed(false);
       setSpacePressed(false);
+      pointerTrackRef.current.inside = false;
+      pointerTrackRef.current.altKey = false;
       panRef.current.active = false;
     };
 
@@ -182,7 +281,18 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [tool, polyPoints, activeLevelId, store, setDragStartGrid, setPolyPoints]);
+  }, [
+    tool,
+    trackSteps,
+    polyPoints,
+    activeLevelId,
+    store,
+    commitTrackSteps,
+    setTrackSteps,
+    setPolyPoints,
+    clearActiveDraft,
+    onInspectNode,
+  ]);
 
   // 偵測容器尺寸變化（支援高 DPI 清晰渲染）
   useEffect(() => {
@@ -364,6 +474,59 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     [store, activeLevelId, levelViewMode, viewport.zoom, findNearestNodeKey],
   );
 
+  // 拉線／框選進行中時，滑鼠靠近畫布四邊自動平滑移動視角（Edge Auto-Pan）
+  useEffect(() => {
+    if (!hasActiveDraft) return;
+    let rafId = 0;
+    const EDGE_MARGIN = 48;
+
+    const tick = () => {
+      const ptr = pointerTrackRef.current;
+      if (ptr.inside && !panRef.current.active) {
+        const { width: w, height: h } = sizeRef.current;
+        let vx = 0;
+        let vy = 0;
+
+        if (ptr.sx >= 0 && ptr.sx < EDGE_MARGIN) {
+          const r = (EDGE_MARGIN - ptr.sx) / EDGE_MARGIN;
+          vx = 3 + r * r * 11;
+        } else if (ptr.sx <= w && ptr.sx > w - EDGE_MARGIN) {
+          const r = (ptr.sx - (w - EDGE_MARGIN)) / EDGE_MARGIN;
+          vx = -(3 + r * r * 11);
+        }
+
+        if (ptr.sy >= 0 && ptr.sy < EDGE_MARGIN) {
+          const r = (EDGE_MARGIN - ptr.sy) / EDGE_MARGIN;
+          vy = 3 + r * r * 11;
+        } else if (ptr.sy <= h && ptr.sy > h - EDGE_MARGIN) {
+          const r = (ptr.sy - (h - EDGE_MARGIN)) / EDGE_MARGIN;
+          vy = -(3 + r * r * 11);
+        }
+
+        if (vx !== 0 || vy !== 0) {
+          const curVp = viewportRef.current;
+          const nextOffsetX = curVp.offsetX + vx;
+          const nextOffsetY = curVp.offsetY + vy;
+          viewportRef.current = { ...curVp, offsetX: nextOffsetX, offsetY: nextOffsetY };
+          onViewportChange((vp) => ({
+            ...vp,
+            offsetX: vp.offsetX + vx,
+            offsetY: vp.offsetY + vy,
+          }));
+          const wx = (ptr.sx - nextOffsetX) / curVp.zoom;
+          const wy = (ptr.sy - nextOffsetY) / curVp.zoom;
+          const snapped = snapWorldPoint(wx, wy, ptr.altKey);
+          setHoverGrid(snapped);
+          onHoverCoordChange(snapped, ptr.altKey);
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [hasActiveDraft, onViewportChange, snapWorldPoint, onHoverCoordChange]);
+
   /** 計算即時預覽資料供 Canvas 渲染 */
   const previewState = useMemo<RenderPreviewState>(() => {
     const out: RenderPreviewState = {
@@ -372,22 +535,41 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       hoveredNodeKey,
     };
 
-    if ((tool === 'track-single' || tool === 'track-double') && dragStartGrid && hoverGrid) {
-      const basePath = buildOctilinearPath(dragStartGrid, hoverGrid, diagFirst);
+    if ((tool === 'track-single' || tool === 'track-double') && trackSteps.length > 0) {
+      const committed = simplifyOctilinearPolyline(trackSteps.flat());
+      const lastAnchor = trackSteps[trackSteps.length - 1][trackSteps[trackSteps.length - 1].length - 1];
+      out.anchorPoints = trackSteps.map((s) => s[s.length - 1]);
+
+      const hasLiveTail = Boolean(hoverGrid && !pointsEqual(hoverGrid, lastAnchor));
+      const liveTail =
+        hasLiveTail && hoverGrid ? buildOctilinearPath(lastAnchor, hoverGrid, diagFirst) : [];
+
       if (tool === 'track-single') {
-        out.previewPaths = [basePath];
+        if (committed.length >= 2) out.committedPaths = [committed];
+        if (liveTail.length >= 2) out.previewPaths = [liveTail];
       } else {
-        const pair = buildDoubleTrackPair(basePath, doubleTrackSpacing, doubleTrackSide);
-        out.previewPaths = pair.secondary.length >= 2 ? [pair.primary, pair.secondary] : [pair.primary];
+        // 雙線模式：整段折線連同延伸尾段一併計算斜向等距配位，轉角即時預覽零誤差
+        if (committed.length >= 2) {
+          const cPair = buildDoubleTrackPair(committed, doubleTrackSpacing, doubleTrackSide);
+          out.committedPaths =
+            cPair.secondary.length >= 2 ? [cPair.primary, cPair.secondary] : [cPair.primary];
+        }
+        if (liveTail.length >= 2) {
+          const fullPrimary = simplifyOctilinearPolyline([...committed, ...liveTail.slice(1)]);
+          const fPair = buildDoubleTrackPair(fullPrimary, doubleTrackSpacing, doubleTrackSide);
+          out.previewPaths =
+            fPair.secondary.length >= 2 ? [fPair.primary, fPair.secondary] : [fPair.primary];
+        }
       }
     }
 
-    if ((tool === 'platform-rect' || tool === 'station-zone') && dragStartGrid && hoverGrid) {
+    if ((tool === 'platform-rect' || tool === 'station-zone') && rectStart && hoverGrid) {
       out.previewRect = {
-        p1: dragStartGrid,
+        p1: rectStart,
         p2: hoverGrid,
         kind: tool === 'platform-rect' ? 'platform' : 'zone',
       };
+      out.anchorPoints = [rectStart];
     }
 
     if (tool === 'platform-poly' && polyPoints.length > 0) {
@@ -407,7 +589,8 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     altPressed,
     hoveredNodeKey,
     tool,
-    dragStartGrid,
+    trackSteps,
+    rectStart,
     diagFirst,
     doubleTrackSpacing,
     doubleTrackSide,
@@ -444,10 +627,27 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
-    if (canvas) canvas.setPointerCapture(e.pointerId);
 
-    // 中鍵、右鍵或按住 Space 左鍵 → 平移畫布
-    if (e.button === 1 || e.button === 2 || (e.button === 0 && spacePressed)) {
+    // 右鍵處理：繪製進行中專職立即取消（同 Esc）；非繪製進行中維持右鍵拖曳移動視角
+    if (e.button === 2) {
+      if (hasActiveDraft) {
+        clearActiveDraft();
+        return;
+      }
+      if (canvas) canvas.setPointerCapture(e.pointerId);
+      panRef.current = {
+        active: true,
+        startX: e.clientX,
+        startY: e.clientY,
+        origOffsetX: viewport.offsetX,
+        origOffsetY: viewport.offsetY,
+      };
+      return;
+    }
+
+    // 中鍵或按住 Space 左鍵 → 隨時可平移畫布
+    if (e.button === 1 || (e.button === 0 && spacePressed)) {
+      if (canvas) canvas.setPointerCapture(e.pointerId);
       panRef.current = {
         active: true,
         startX: e.clientX,
@@ -488,10 +688,12 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         return;
       }
       if (hit.type === 'platform-vertex') {
+        if (canvas) canvas.setPointerCapture(e.pointerId);
         setDraggingVertex({ platformId: hit.platformId, vertexIndex: hit.vertexIndex });
         return;
       }
       if (hit.type === 'facility') {
+        if (canvas) canvas.setPointerCapture(e.pointerId);
         store.setSelection({ type: 'facility', id: hit.id });
         setDraggingFacilityId(hit.id);
         onInspectNode?.();
@@ -512,19 +714,77 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       return;
     }
 
-    if (
-      tool === 'track-single' ||
-      tool === 'track-double' ||
-      tool === 'platform-rect' ||
-      tool === 'station-zone'
-    ) {
-      setDragStartGrid(snapped);
+    // 單線／雙線：純點擊放開連續拉線（點新格點建立新基準起始點，在同一點再按一次確定畫線）
+    if (tool === 'track-single' || tool === 'track-double') {
+      if (trackSteps.length === 0) {
+        setTrackSteps([[snapped]]);
+        return;
+      }
+      const lastStep = trackSteps[trackSteps.length - 1];
+      const lastAnchor = lastStep[lastStep.length - 1];
+      if (pointsEqual(snapped, lastAnchor)) {
+        // 同點按第二次 → 確定畫出整條折線（若僅有起點無長度則取消）
+        if (trackSteps.length >= 2) {
+          commitTrackSteps(trackSteps, tool);
+        }
+        setTrackSteps([]);
+        return;
+      }
+      const segPts = buildOctilinearPath(lastAnchor, snapped, diagFirst).slice(1);
+      if (segPts.length > 0) {
+        setTrackSteps((prev) => [...prev, segPts]);
+      }
+      return;
+    }
+
+    // 矩形月台／車站區域：純點擊放開兩點定型（點第 1 下定起角，移動預覽，點第 2 下直接確定）
+    if (tool === 'platform-rect' || tool === 'station-zone') {
+      if (!rectStart) {
+        setRectStart(snapped);
+        return;
+      }
+      const x1 = Math.min(rectStart.x, snapped.x);
+      const x2 = Math.max(rectStart.x, snapped.x);
+      const y1 = Math.min(rectStart.y, snapped.y);
+      const y2 = Math.max(rectStart.y, snapped.y);
+      if (tool === 'platform-rect') {
+        if (x2 - x1 >= 2 && y2 - y1 >= 2) {
+          store.addPlatform({
+            levelId: activeLevelId,
+            name: `第 ${store.project.platforms.length + 1} 月台`,
+            points: [
+              { x: x1, y: y1 },
+              { x: x2, y: y1 },
+              { x: x2, y: y2 },
+              { x: x1, y: y2 },
+            ],
+            showSafetyLine: true,
+            showCanopy: false,
+          });
+          onInspectNode?.();
+        }
+      } else if (x2 - x1 >= 4 && y2 - y1 >= 4) {
+        store.addStationZone({
+          name: `車站區域 ${store.project.stationZones.length + 1}`,
+          x1,
+          y1,
+          x2,
+          y2,
+          color: '#0284C7',
+        });
+        onInspectNode?.();
+      }
+      setRectStart(null);
       return;
     }
 
     if (tool === 'platform-poly') {
-      // 若點擊回起點且已有 3 個以上頂點 → 直接閉合建立月台
-      if (polyPoints.length >= 3 && pointsEqual(snapped, polyPoints[0])) {
+      // 點擊回起點、或在最後一點再點一次（同點按兩次）且已有 3 個以上頂點 → 閉合建立月台
+      if (
+        polyPoints.length >= 3 &&
+        (pointsEqual(snapped, polyPoints[0]) ||
+          pointsEqual(snapped, polyPoints[polyPoints.length - 1]))
+      ) {
         store.addPlatform({
           levelId: activeLevelId,
           name: `第 ${store.project.platforms.length + 1} 月台`,
@@ -533,9 +793,10 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           showCanopy: false,
         });
         setPolyPoints([]);
+        onInspectNode?.();
         return;
       }
-      // 避免連續重複同一頂點
+      // 避免連續重複同一頂點（若未滿 3 點且同點再按則略過）
       if (polyPoints.length === 0 || !pointsEqual(snapped, polyPoints[polyPoints.length - 1])) {
         setPolyPoints((prev) => [...prev, snapped]);
       }
@@ -583,6 +844,17 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (canvas) {
+      const rect = canvas.getBoundingClientRect();
+      pointerTrackRef.current = {
+        inside: true,
+        sx: e.clientX - rect.left,
+        sy: e.clientY - rect.top,
+        altKey: e.altKey || altPressed,
+      };
+    }
+
     if (panRef.current.active) {
       const dx = e.clientX - panRef.current.startX;
       const dy = e.clientY - panRef.current.startY;
@@ -619,106 +891,27 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     }
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handlePointerUp = () => {
     if (panRef.current.active) {
       panRef.current.active = false;
       return;
     }
-
     if (draggingVertex) {
       setDraggingVertex(null);
       return;
     }
-
     if (draggingFacilityId) {
       setDraggingFacilityId(null);
-      return;
     }
+  };
 
-    if (!dragStartGrid) return;
-
-    const { wx, wy } = clientToWorld(e.clientX, e.clientY);
-    const useAlt = e.altKey || altPressed;
-    const endGrid = snapWorldPoint(wx, wy, useAlt);
-
-    if (!pointsEqual(dragStartGrid, endGrid)) {
-      if (tool === 'track-single') {
-        const path = buildOctilinearPath(dragStartGrid, endGrid, diagFirst);
-        store.addTrackPolylines([path], {
-          levelId: activeLevelId,
-          lineId: activeLineId,
-          style: trackStyle,
-          structure: trackStructure,
-          rampToLevelId,
-        });
-      } else if (tool === 'track-double') {
-        const basePath = buildOctilinearPath(dragStartGrid, endGrid, diagFirst);
-        const pair = buildDoubleTrackPair(basePath, doubleTrackSpacing, doubleTrackSide);
-        const paths = pair.secondary.length >= 2 ? [pair.primary, pair.secondary] : [pair.primary];
-        store.addTrackPolylines(paths, {
-          levelId: activeLevelId,
-          lineId: activeLineId,
-          style: trackStyle,
-          structure: trackStructure,
-          rampToLevelId,
-        });
-      } else if (tool === 'platform-rect') {
-        const x1 = Math.min(dragStartGrid.x, endGrid.x);
-        const x2 = Math.max(dragStartGrid.x, endGrid.x);
-        const y1 = Math.min(dragStartGrid.y, endGrid.y);
-        const y2 = Math.max(dragStartGrid.y, endGrid.y);
-        if (x2 - x1 >= 2 && y2 - y1 >= 2) {
-          store.addPlatform({
-            levelId: activeLevelId,
-            name: `第 ${store.project.platforms.length + 1} 月台`,
-            points: [
-              { x: x1, y: y1 },
-              { x: x2, y: y1 },
-              { x: x2, y: y2 },
-              { x: x1, y: y2 },
-            ],
-            showSafetyLine: true,
-            showCanopy: false,
-          });
-          onInspectNode?.();
-        }
-      } else if (tool === 'station-zone') {
-        const x1 = Math.min(dragStartGrid.x, endGrid.x);
-        const x2 = Math.max(dragStartGrid.x, endGrid.x);
-        const y1 = Math.min(dragStartGrid.y, endGrid.y);
-        const y2 = Math.max(dragStartGrid.y, endGrid.y);
-        if (x2 - x1 >= 4 && y2 - y1 >= 4) {
-          store.addStationZone({
-            name: `車站區域 ${store.project.stationZones.length + 1}`,
-            x1,
-            y1,
-            x2,
-            y2,
-            color: '#0284C7',
-          });
-          onInspectNode?.();
-        }
-      }
-    }
-
-    setDragStartGrid(null);
+  const handlePointerLeave = () => {
+    pointerTrackRef.current.inside = false;
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const { wx, wy } = clientToWorld(e.clientX, e.clientY);
-    if (tool === 'platform-poly' && polyPoints.length >= 3) {
-      store.addPlatform({
-        levelId: activeLevelId,
-        name: `第 ${store.project.platforms.length + 1} 月台`,
-        points: polyPoints,
-        showSafetyLine: true,
-        showCanopy: false,
-      });
-      setPolyPoints([]);
-      onInspectNode?.();
-      return;
-    }
     if (tool === 'select') {
+      const { wx, wy } = clientToWorld(e.clientX, e.clientY);
       const nKey = findNearestNodeKey(wx, wy, true);
       if (nKey) {
         store.cycleNodeSwitch(nKey);
@@ -828,15 +1021,29 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
   // 底部浮動即時操作提示
   let actionHint: string | null = null;
-  if (tool === 'platform-poly') {
+  if (tool === 'track-single') {
+    actionHint =
+      trackSteps.length === 0
+        ? `單線模式：左鍵點起點放開即可拉線｜按 Q 切換先直/先斜｜按住 Alt 切 0.5 格`
+        : `拉線中（已設 ${trackSteps.length} 基準點）：點新點繼續轉向・同點按兩次確定・右鍵／Esc 取消・Backspace 退點`;
+  } else if (tool === 'track-double') {
+    actionHint =
+      trackSteps.length === 0
+        ? `雙線模式（間距 ${doubleTrackSpacing} 格）：左鍵點起點放開拉線｜Q 切折彎・F 切左右側・Alt 0.5 格`
+        : `雙線拉線中（已設 ${trackSteps.length} 基準點）：點新點轉向（斜線自動等距）・同點按兩次確定・右鍵／Esc 取消`;
+  } else if (tool === 'platform-rect') {
+    actionHint = rectStart
+      ? `矩形月台：移動調整大小，左鍵點對角確定・右鍵／Esc 取消・按住 Alt 切 0.5 格`
+      : `矩形月台：左鍵點第 1 角放開移動，再點對角完成（按住 Alt 切 0.5 格）`;
+  } else if (tool === 'station-zone') {
+    actionHint = rectStart
+      ? `車站區域：移動調整範圍，左鍵點對角確定・右鍵／Esc 取消`
+      : `劃定車站區域：左鍵點第 1 角放開移動，再點對角框定站區範圍`;
+  } else if (tool === 'platform-poly') {
     actionHint =
       polyPoints.length < 3
-        ? `多邊形月台：已點選 ${polyPoints.length} 點，至少點選 3 點框出區域（按住 Alt 切 0.5 格）`
-        : `已點選 ${polyPoints.length} 點 — 點擊起點、雙擊或按 Enter 完成月台，Backspace 退回，Esc 取消`;
-  } else if (tool === 'track-double') {
-    actionHint = `雙線模式（間距 ${doubleTrackSpacing} 格・斜向自動 0.5 格等距配位）：按 Q 切換先直/先斜・按 F 切換左右側・按住 Alt 切 0.5 格`;
-  } else if (tool === 'track-single') {
-    actionHint = `單線模式：拖曳畫軌（自動 135° 彎道與道岔判定）｜按 Q 切換先直/先斜｜按住 Alt 切 0.5 格`;
+        ? `多邊形月台：已點選 ${polyPoints.length} 點，至少點 3 點框出區域・右鍵／Esc 取消・Alt 0.5 格`
+        : `已點選 ${polyPoints.length} 點 — 點起點或同點按兩次閉合・Backspace 退回・右鍵／Esc 取消`;
   } else if (tool === 'switch') {
     actionHint = `道岔切換模式：點擊任一道岔或複式交分即可切換開通進路（缺口開通法）`;
   } else if (tool === 'stamp') {
@@ -853,6 +1060,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerLeave={handlePointerLeave}
         onDoubleClick={handleDoubleClick}
         onWheel={handleWheel}
         onContextMenu={(e) => e.preventDefault()}

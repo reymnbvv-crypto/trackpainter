@@ -151,6 +151,31 @@ export function buildOctilinearPath(
 }
 
 /**
+ * 合併連續同方向的冗餘中間點（例如連續點了兩段向東的直線），
+ * 讓多基準點連續拉線在雙線等距配位與寫入軌道時結構更精簡俐落。
+ */
+export function simplifyOctilinearPolyline(pts: GridPoint[]): GridPoint[] {
+  if (pts.length <= 2) return pts;
+  const out: GridPoint[] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const curr = pts[i];
+    const prev = out[out.length - 1];
+    if (pointsEqual(curr, prev)) continue;
+    if (out.length >= 2) {
+      const prevPrev = out[out.length - 2];
+      const d1 = dirBetween(prevPrev, prev);
+      const d2 = dirBetween(prev, curr);
+      if (d1 !== null && d1 === d2) {
+        out[out.length - 1] = curr;
+        continue;
+      }
+    }
+    out.push(curr);
+  }
+  return out;
+}
+
+/**
  * 計算斜向 45° 線段對應的軸向偏移值（邏輯單位），
  * 讓雙線在直向與 45° 斜向之間保持視覺等距（誤差 ≤ 6%）且轉折點精準落於 0.5 格線上。
  * 例如：直向 1 格（4 單位）→ 斜向軸向差 1.5 格（6 單位，垂直間距 1.06 格）。

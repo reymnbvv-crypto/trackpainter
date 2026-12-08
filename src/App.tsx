@@ -125,8 +125,15 @@ export const App: React.FC = () => {
         else if (tool === 'facility') setFacilityRotation((r) => ((r + 1) % 8) as Dir8);
       } else if (k === 'g') {
         store.updateStyle({ showGrid: !project.style.showGrid });
+      } else if (k === 'h') {
+        store.updateStyle({ showNodeHandles: !project.style.showNodeHandles });
       } else if (k === 'delete' || k === 'backspace') {
-        if (tool === 'platform-poly') return;
+        if (
+          k === 'backspace' &&
+          (tool === 'platform-poly' || tool === 'track-single' || tool === 'track-double')
+        ) {
+          return;
+        }
         if (store.selection.type === 'segment' && store.selection.id) {
           store.deleteSegment(store.selection.id);
         } else if (store.selection.type === 'platform' && store.selection.id) {
@@ -141,7 +148,7 @@ export const App: React.FC = () => {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [store, tool, project.style.showGrid]);
+  }, [store, tool, project.style.showGrid, project.style.showNodeHandles]);
 
   const [splitZoneId, setSplitZoneId] = useState<string | null>(null);
   const [exportState, setExportState] = useState<{

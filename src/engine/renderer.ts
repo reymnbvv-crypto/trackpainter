@@ -44,6 +44,11 @@ export type LevelViewMode = 'all' | 'focus' | 'solo';
 export interface RenderPreviewState {
   hoverGrid?: GridPoint | null;
   altHalfGrid?: boolean;
+  /** 連續拉線過程中已點擊鎖定的基準折線段（以實線高亮呈現） */
+  committedPaths?: GridPoint[][];
+  /** 已點擊建立的基準起始點圓點標記 */
+  anchorPoints?: GridPoint[];
+  /** 跟隨游標即時調整方向的預覽延伸段（以虛線呈現） */
   previewPaths?: GridPoint[][];
   previewRect?: { p1: GridPoint; p2: GridPoint; kind: 'platform' | 'zone' } | null;
   previewPoly?: GridPoint[];
@@ -989,13 +994,13 @@ function drawNodeGeometry(
     }
   }
 
-  // 3. 複式／單式交分或 45°/90° 平面交叉：於交點中心保留俐落小標記
+  // 3. 複式／單式交分中心藍點（受道岔標點開關統一控制；關閉時僅於選取或游標懸停顯示）
   if (
-    node.effectiveKind === 'double-slip' ||
-    node.effectiveKind === 'single-slip-1' ||
-    node.effectiveKind === 'single-slip-2'
+    (showHandles || isSelected || isHovered) &&
+    (node.effectiveKind === 'double-slip' ||
+      node.effectiveKind === 'single-slip-1' ||
+      node.effectiveKind === 'single-slip-2')
   ) {
-    // 細小實心中心點凸顯交分樞紐
     ctx.beginPath();
     ctx.arc(pos.wx, pos.wy, 2.2, 0, Math.PI * 2);
     ctx.fillStyle = theme.switchIndicator;
@@ -1332,7 +1337,7 @@ function drawInteractivePreviews(
 ): void {
   ctx.save();
 
-  // 1. 軌道拖曳預覽（單線／雙線）
+  // 1A. 跟隨游標延伸的軌道預覽段（虛線）
   if (preview.previewPaths && preview.previewPaths.length > 0) {
     ctx.strokeStyle = theme.selectionAccent;
     ctx.lineWidth = trackWidth;
@@ -1351,6 +1356,41 @@ function drawInteractivePreviews(
       ctx.stroke();
     }
     ctx.setLineDash([]);
+  }
+
+  // 1B. 連續拉線已點擊鎖定的基準折線段（實線高亮疊於上方）
+  if (preview.committedPaths && preview.committedPaths.length > 0) {
+    ctx.strokeStyle = theme.selectionAccent;
+    ctx.lineWidth = trackWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const path of preview.committedPaths) {
+      if (path.length < 2) continue;
+      ctx.beginPath();
+      const first = gridToWorld(path[0], cellPx);
+      ctx.moveTo(first.wx, first.wy);
+      for (let i = 1; i < path.length; i++) {
+        const pt = gridToWorld(path[i], cellPx);
+        ctx.lineTo(pt.wx, pt.wy);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // 1C. 連續拉線基準起點與轉折基準點標記（最新基準點加大實心凸顯，再次點擊即可確定完成）
+  if (preview.anchorPoints && preview.anchorPoints.length > 0) {
+    const lastIdx = preview.anchorPoints.length - 1;
+    for (let i = 0; i < preview.anchorPoints.length; i++) {
+      const { wx, wy } = gridToWorld(preview.anchorPoints[i], cellPx);
+      const isLatest = i === lastIdx;
+      ctx.beginPath();
+      ctx.arc(wx, wy, isLatest ? 5.5 : 4, 0, Math.PI * 2);
+      ctx.fillStyle = isLatest ? theme.selectionAccent : '#FFFFFF';
+      ctx.fill();
+      ctx.strokeStyle = isLatest ? '#FFFFFF' : theme.selectionAccent;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
   }
 
   // 2. 印章組件預覽
